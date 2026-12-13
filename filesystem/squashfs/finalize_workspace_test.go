@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -110,5 +111,44 @@ func TestFinalizeRemovesTheWorkspace(t *testing.T) {
 	}
 	if string(data) != "content\n" {
 		t.Errorf("read back %q, want %q", data, "content\n")
+	}
+}
+
+// A directory without write permission (Chmod 0o555, as /proc or /sys are in a root image) cannot be emptied by a user that is not root.
+// The image is whole when Finalize reaches the removal, so Finalize still returns nil: the removal is best effort, as in iso9660's Finalize.
+func TestFinalizeWithAReadOnlyDirectoryStillSucceeds(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a user that a directory mode can stop")
+	}
+	fs, b, tmp := newWorkspaceFS(t)
+	if err := fs.Mkdir("d"); err != nil {
+		t.Fatalf("Mkdir: %v", err)
+	}
+	fh, err := fs.OpenFile("d/x", os.O_CREATE|os.O_RDWR)
+	if err != nil {
+		t.Fatalf("OpenFile: %v", err)
+	}
+	if err := fh.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.Chmod("d", 0o555); err != nil {
+		t.Fatalf("Chmod: %v", err)
+	}
+	// let the test's own temp directory be removed whatever Finalize does
+	t.Cleanup(func() {
+		for _, d := range workspaceDirs(t, tmp) {
+			_ = os.Chmod(filepath.Join(tmp, d, "d"), 0o755)
+		}
+	})
+	if err := fs.Finalize(squashfs.FinalizeOptions{}); err != nil {
+		t.Fatalf("Finalize: %v", err)
+	}
+	// control: the image is whole
+	fs2, err := squashfs.Read(b, 0, 0, 0)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if _, err := fs2.OpenFile("d/x", os.O_RDONLY); err != nil {
+		t.Errorf("OpenFile d/x: %v", err)
 	}
 }
