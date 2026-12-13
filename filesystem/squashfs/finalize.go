@@ -368,7 +368,11 @@ func (fs *FileSystem) Finalize(options FinalizeOptions) error {
 		return fmt.Errorf("failed to write superblock: %v", err)
 	}
 
-	// finish by setting as finalized
+	// finish by setting as finalized; the working directory has no use after the image is written,
+	// and Close can no longer find it once the name is cleared, so it goes here.
+	// The image is whole, so a removal that fails (a directory the caller made read-only) is not a Finalize error,
+	// as in iso9660's Finalize.
+	_ = os.RemoveAll(fs.workspace)
 	fs.workspace = ""
 	return nil
 }
