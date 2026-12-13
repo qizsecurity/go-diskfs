@@ -368,8 +368,13 @@ func (fs *FileSystem) Finalize(options FinalizeOptions) error {
 		return fmt.Errorf("failed to write superblock: %v", err)
 	}
 
-	// finish by setting as finalized
+	// finish by setting as finalized; the working directory has no use after the image is written,
+	// and Close can no longer find it once the name is cleared, so it goes here
+	workspace := fs.workspace
 	fs.workspace = ""
+	if err := os.RemoveAll(workspace); err != nil {
+		return fmt.Errorf("could not remove working directory: %w", err)
+	}
 	return nil
 }
 
